@@ -114,6 +114,31 @@ async function checkDatabase() {
   `);
 }
 
+let dbReadyPromise = null;
+async function ensureDatabase() {
+  if (!dbReadyPromise) {
+    dbReadyPromise = checkDatabase().catch((err) => {
+      dbReadyPromise = null;
+      throw err;
+    });
+  }
+  return dbReadyPromise;
+}
+
+function getDbErrorMessage(error, fallback) {
+  const code = error && error.code;
+  if (code === "ECONNREFUSED" || code === "ENOTFOUND" || code === "ETIMEDOUT") {
+    return "Cannot connect to MySQL database. Make sure MySQL is running locally (or configure a cloud MySQL host in environment variables).";
+  }
+  if (code === "ER_ACCESS_DENIED_ERROR") {
+    return "MySQL access denied. Check DB_USER and DB_PASSWORD in your .env file.";
+  }
+  if (code === "ER_BAD_DB_ERROR") {
+    return "Database 'expense_tracker' not found. Run schema.sql in MySQL first.";
+  }
+  return fallback;
+}
+
 function validTransaction(body) {
   const type = body.type;
   const category = String(body.category || "").trim();
@@ -155,6 +180,8 @@ app.post("/api/auth/register", async (req, res) => {
   const cleanId = String(id).trim();
 
   try {
+    await ensureDatabase();
+
     // Check if User ID already exists
     const [existing] = await pool.query("SELECT id FROM `users` WHERE id = ?", [cleanId]);
     if (existing.length > 0) {
@@ -172,7 +199,14 @@ app.post("/api/auth/register", async (req, res) => {
     });
   } catch (error) {
     console.error("Registration error:", error.message);
-    res.status(500).json({ error: "Failed to create account. Please try again." });
+    if (error.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({
+        error: "This User ID is already taken. Please choose a different ID or sign in."
+      });
+    }
+    res.status(500).json({
+      error: getDbErrorMessage(error, "Failed to create account. Please try again.")
+    });
   }
 });
 
@@ -186,6 +220,8 @@ app.post("/api/auth/login", async (req, res) => {
   }
 
   try {
+    await ensureDatabase();
+
     const [users] = await pool.query("SELECT id, password_hash FROM `users` WHERE id = ?", [cleanId]);
     if (users.length === 0) {
       return res.status(401).json({ error: "Invalid User ID or password. Please verify and try again." });
@@ -204,7 +240,9 @@ app.post("/api/auth/login", async (req, res) => {
     });
   } catch (error) {
     console.error("Login error:", error.message);
-    res.status(500).json({ error: "Failed to log in. Please try again." });
+    res.status(500).json({
+      error: getDbErrorMessage(error, "Failed to log in. Please try again.")
+    });
   }
 });
 
@@ -216,13 +254,18 @@ app.get("/api/auth/verify", async (req, res) => {
   }
 
   try {
+    await ensureDatabase();
+
     const [users] = await pool.query("SELECT id FROM `users` WHERE id = ?", [userId]);
     if (users.length === 0) {
       return res.status(401).json({ valid: false, error: "User session expired or invalid." });
     }
     res.json({ valid: true, user: { id: users[0].id } });
   } catch (error) {
-    res.status(500).json({ valid: false, error: "Verification failed." });
+    res.status(500).json({
+      valid: false,
+      error: getDbErrorMessage(error, "Verification failed.")
+    });
   }
 });
 
@@ -333,7 +376,7 @@ app.delete("/api/transactions/:id", async (req, res) => {
 
 async function start() {
   try {
-    await checkDatabase();
+    await ensureDatabase();
     console.log("Connected to MySQL database successfully.");
   } catch (error) {
     console.warn("\n[Database Warning]: Could not connect to MySQL database on startup:");
@@ -341,9 +384,11 @@ async function start() {
     console.warn("If deploying to the cloud (e.g. Render), please configure DB_HOST, DB_USER, DB_PASSWORD, DB_NAME in your Environment Variables.\n");
   }
 
-  app.listen(PORT, () => {
-    console.log(`Expense Tracker running at http://localhost:${PORT}`);
-  });
+  if (!process.env.VERCEL) {
+    app.listen(PORT, () => {
+      console.log(`Expense Tracker running at http://localhost:${PORT}`);
+    });
+  }
 }
 
 start();

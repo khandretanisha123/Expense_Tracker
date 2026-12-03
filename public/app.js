@@ -394,7 +394,7 @@
   }
 
   // ==================== AUTHENTICATION LOGIC ====================
-  function initAuth() {
+  async function initAuth() {
     try {
       const stored = localStorage.getItem('expense_tracker_user');
       if (stored) {
@@ -405,6 +405,20 @@
     }
 
     if (state.currentUser && state.currentUser.id) {
+      try {
+        const res = await fetch('/api/auth/verify', {
+          headers: { 'X-User-Id': state.currentUser.id }
+        });
+        if (res.status === 401) {
+          state.currentUser = null;
+          localStorage.removeItem('expense_tracker_user');
+          dom.authOverlay.classList.remove('hidden');
+          switchAuthMode('login');
+          return;
+        }
+      } catch (_err) {
+        // Keep UI responsive; fetchDashboardData will report connection error if server is down
+      }
       dom.authOverlay.classList.add('hidden');
       updateUserProfileUI(state.currentUser.id);
       fetchDashboardData();
@@ -563,7 +577,10 @@
       updateUserProfileUI(data.user.id);
       await fetchDashboardData();
     } catch (err) {
-      dom.authErrorAlert.textContent = err.message;
+      const msg = err && err.message === 'Failed to fetch'
+        ? 'Cannot connect to the server. Make sure node server.js is running and MySQL is active.'
+        : (err.message || 'Authentication failed.');
+      dom.authErrorAlert.textContent = msg;
       dom.authErrorAlert.classList.remove('hidden');
     } finally {
       setAuthLoading(false);
@@ -1124,7 +1141,7 @@
       dom.categorySummaryList.innerHTML = '<p style="font-size: 0.8rem; color: var(--slate-400); text-align: center; padding: 10px;">No expense breakdown available.</p>';
       return;
     }
-    emptyState?.classList.remove('hidden');
+    emptyState?.classList.add('hidden');
 
     const labels = state.categories.map(c => c.category);
     const dataValues = state.categories.map(c => Number(c.total) || 0);
