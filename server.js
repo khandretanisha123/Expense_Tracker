@@ -11,12 +11,18 @@ const PORT = Number(process.env.PORT || 3000);
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
 
+const dbHost = process.env.DB_HOST || "localhost";
+const needsCloudSsl =
+  process.env.DB_SSL === "true" ||
+  /tidbcloud\.com|aivencloud\.com|psdb\.cloud/i.test(dbHost);
+
 const pool = mysql.createPool({
-  host: process.env.DB_HOST || "localhost",
+  host: dbHost,
   port: Number(process.env.DB_PORT || 3306),
   user: process.env.DB_USER || "root",
   password: process.env.DB_PASSWORD || "",
   database: process.env.DB_NAME || "expense_tracker",
+  ...(needsCloudSsl ? { ssl: { minVersion: "TLSv1.2", rejectUnauthorized: false } } : {}),
   waitForConnections: true,
   connectionLimit: 10,
   decimalNumbers: true
